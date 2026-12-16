@@ -43,7 +43,7 @@ pipeline {
             steps {
                 sh '''
                     test -f app/pom.xml
-                    test -d app/src
+                    test -d app/src/main/java
                     test -f Dockerfile
 
                     echo "Shipping application files validated"
@@ -51,31 +51,55 @@ pipeline {
             }
         }
 
-        // stage('SonarQube Scan') {
-        //     steps {
-        //         script {
-        //             def scannerHome = tool 'SonarScanner'
-        //
-        //             withSonarQubeEnv('SonarQube') {
-        //                 sh """
-        //                     ${scannerHome}/bin/sonar-scanner \
-        //                     -Dsonar.projectKey=shipping \
-        //                     -Dsonar.projectName=shipping \
-        //                     -Dsonar.sources=app/src/main/java \
-        //                     -Dsonar.java.binaries=app/target/classes
-        //                 """
-        //             }
-        //         }
-        //     }
-        // }
+        stage('Maven Compile') {
+            steps {
+                sh '''
+                    docker run --rm \
+                        --user "$(id -u):$(id -g)" \
+                        -e MAVEN_CONFIG=/tmp/.m2 \
+                        -v "$WORKSPACE/app:/app" \
+                        -w /app \
+                        maven:3.9-eclipse-temurin-8 \
+                        mvn -B \
+                            -Duser.home=/tmp \
+                            -Dmaven.repo.local=/tmp/.m2/repository \
+                            clean compile dependency:copy-dependencies
 
-        // stage('Quality Gate') {
-        //     steps {
-        //         timeout(time: 5, unit: 'MINUTES') {
-        //             waitForQualityGate abortPipeline: true
-        //         }
-        //     }
-        // }
+                    test -d app/target/classes
+                    test -d app/target/dependency
+
+                    echo "Shipping Java compilation completed"
+                '''
+            }
+        }
+
+        stage('SonarQube Scan') {
+            steps {
+                script {
+                    def scannerHome = tool 'SonarScanner'
+
+                    withSonarQubeEnv('SonarQube') {
+                        sh """
+                            "${scannerHome}/bin/sonar-scanner" \
+                                -Dsonar.projectKey=roboshop-shipping \
+                                -Dsonar.projectName=roboshop-shipping \
+                                -Dsonar.sources=app/src/main \
+                                -Dsonar.java.binaries=app/target/classes \
+                                '-Dsonar.java.libraries=app/target/dependency/*.jar' \
+                                -Dsonar.java.source=8
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 10, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
 
         stage('Docker Build') {
             steps {
